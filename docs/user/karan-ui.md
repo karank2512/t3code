@@ -12,8 +12,9 @@ Private derivative of T3 Code v0.1.7 (`322f6544`). This patch does not change pr
 
 The usage-display and background-image changes were adapted from Abhay Mettu's MIT-licensed branches, retaining v0.1.7's newer effort display, provider accent colors, typography preferences and details controls:
 
-- https://github.com/abhaymettu/t3code/tree/feat/usage-display
-- https://github.com/abhaymettu/t3code/tree/feat/background-image-v3
+- Repository: https://github.com/abhaymettu/t3code
+- Usage source: `up/usage-display`, tip `cf11115cabb87987aa4c82e111966fe56c8e22df`
+- Background source: `up/background-image-v3`, tip `c5a1e1f2ad136e4d2e65d644b8a58b8d3b181687`
 
 The original T3 Tools MIT license and third-party notices are retained. This is a standalone private repository, not a GitHub-network fork.
 
