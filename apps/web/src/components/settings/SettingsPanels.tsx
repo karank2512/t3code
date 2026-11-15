@@ -22,6 +22,7 @@ import {
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
+  type UsageDisplay,
 } from "@t3tools/contracts/settings";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -56,6 +57,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { deleteBackgroundImage } from "../../assets/backgroundImageStore";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
@@ -132,6 +134,11 @@ const TIMESTAMP_FORMAT_LABELS = {
   "12-hour": "12-hour",
   "24-hour": "24-hour",
 } as const;
+
+const USAGE_DISPLAY_LABELS: Record<UsageDisplay, string> = {
+  remaining: "Left",
+  used: "Used",
+};
 
 const DIFF_LAYOUT_LABELS: Record<DiffLayout, string> = {
   stacked: "Stacked",
@@ -448,6 +455,11 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Contrast"]
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? ["Glass opacity"] : []),
+    ...(settings.backgroundImageEnabled !== DEFAULT_UNIFIED_SETTINGS.backgroundImageEnabled ||
+    settings.backgroundImageAssetId !== DEFAULT_UNIFIED_SETTINGS.backgroundImageAssetId ||
+    settings.backgroundImageFade !== DEFAULT_UNIFIED_SETTINGS.backgroundImageFade
+      ? ["Background image"]
+      : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? ["Diff colors"]
       : []),
@@ -468,6 +480,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? ["Time format"]
       : []),
+    ...(settings.usageDisplay !== DEFAULT_UNIFIED_SETTINGS.usageDisplay ? ["Show usage as"] : []),
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? ["Thread notifications"]
       : []),
@@ -630,6 +643,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+      usageDisplay: DEFAULT_UNIFIED_SETTINGS.usageDisplay,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
@@ -645,6 +659,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
+      backgroundImageEnabled: DEFAULT_UNIFIED_SETTINGS.backgroundImageEnabled,
+      backgroundImageAssetId: DEFAULT_UNIFIED_SETTINGS.backgroundImageAssetId,
+      backgroundImageFade: DEFAULT_UNIFIED_SETTINGS.backgroundImageFade,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
@@ -692,6 +709,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
+    // After the settings stop naming it, so nothing reads the image while it is deleted.
+    if (settings.backgroundImageAssetId !== null) {
+      void deleteBackgroundImage(settings.backgroundImageAssetId).catch(() => undefined);
+    }
     onRestored?.();
   };
 
@@ -1596,6 +1617,42 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="usage-limits" title="Usage limits">
+        <SettingsRow
+          {...searchableSetting("usage-display")}
+          description="Show subscription limits as the share left or the share used."
+          resetAction={
+            settings.usageDisplay !== DEFAULT_UNIFIED_SETTINGS.usageDisplay ? (
+              <SettingResetButton
+                label="usage display"
+                onClick={() =>
+                  updateSettings({ usageDisplay: DEFAULT_UNIFIED_SETTINGS.usageDisplay })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.usageDisplay}
+              onValueChange={(value) => {
+                if (value === "remaining" || value === "used") {
+                  updateSettings({ usageDisplay: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Show usage as">
+                <SelectValue>{USAGE_DISPLAY_LABELS[settings.usageDisplay]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="remaining">
+                  {USAGE_DISPLAY_LABELS.remaining}
+                </SelectItem>
+                <SelectItem hideIndicator value="used">
+                  {USAGE_DISPLAY_LABELS.used}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
         <SettingsRow
           serverScoped
           {...searchableSetting("auto-resume-limited-threads")}

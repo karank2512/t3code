@@ -50,6 +50,9 @@ const clientSettings: ClientSettings = {
   fontSizeTerminal: 12,
   fontSmoothing: true,
   glassOpacity: 80,
+  backgroundImageEnabled: false,
+  backgroundImageAssetId: null,
+  backgroundImageFade: 70,
   onboardingCompletedAt: null,
   panelAnimationDurationMs: 0,
   planModeEnabled: false,
@@ -73,6 +76,7 @@ const clientSettings: ClientSettings = {
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
   pullRequestMergeMethodOverrides: {},
   timestampFormat: "24-hour",
+  usageDisplay: "used",
   wordWrap: true,
 };
 
