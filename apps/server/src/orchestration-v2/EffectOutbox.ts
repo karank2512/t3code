@@ -41,6 +41,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     revokeMcpCredential: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
+    type: Schema.Literal("provider-session.runtime-mode.set"),
+    providerSessionId: ProviderSessionId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
   }),
@@ -135,7 +139,9 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
+// A new process opens sessions with the thread's current mode, so a lost mode change is moot.
 export const PROCESS_BOUND_EFFECT_TYPES = [
+  "provider-session.runtime-mode.set",
   "provider-turn.start",
   "provider-turn.interrupt",
   "provider-turn.steer",

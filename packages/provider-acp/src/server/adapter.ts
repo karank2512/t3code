@@ -721,6 +721,9 @@ export const AcpProviderCapabilitiesV2 = {
 } satisfies OrchestrationV2ProviderCapabilities;
 
 const STEER_DELIVERY_BOUND = "2 seconds";
+// An agent that answers requests one at a time can hold a mode change behind a prompt that is
+// waiting on an approval, and the approval's answer queues behind this change.
+const LIVE_POLICY_BOUND = "10 seconds";
 
 /**
  * `session/fork` `_meta` for a fork from `providerTurnId`: none for the session head,
@@ -1327,7 +1330,8 @@ interface AcpNativeBuildConfiguration {
 }
 
 interface ActiveAcpTurn {
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  // A live runtime-mode change replaces the policy of the turn in progress.
+  input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
@@ -1910,6 +1914,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
+        const activeRuntimeMode = yield* Ref.make<RuntimeMode | null>(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
@@ -6985,6 +6990,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
             yield* Ref.set(activeInteractionMode, null);
+            yield* Ref.set(activeRuntimeMode, null);
             yield* Ref.set(promptInstructionStates, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(providerTurns, new Map());
@@ -7108,6 +7114,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const sessionModeWithinCeiling = (modeId: unknown, ceiling: RuntimeMode | undefined) => {
+          if (ceiling === undefined || ceiling === "full-access") return true;
+          const granted =
+            typeof modeId === "string" ? flavor.runtimeModeForSessionMode?.(modeId) : undefined;
+          return granted !== undefined && !isRuntimeModeAbove(granted, ceiling);
+        };
+
         const configureSession = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
@@ -7192,16 +7205,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 option.id === id &&
                 (option.category === "mode" || option.category === "collaboration_mode"),
             );
-          const withinCeiling = (selection: { readonly id: string; readonly value: unknown }) => {
-            if (ceiling === undefined || ceiling === "full-access" || !isModeChoice(selection.id)) {
-              return true;
-            }
-            const granted =
-              typeof selection.value === "string"
-                ? flavor.runtimeModeForSessionMode?.(selection.value)
-                : undefined;
-            return granted !== undefined && !isRuntimeModeAbove(granted, ceiling);
-          };
+          const withinCeiling = (selection: { readonly id: string; readonly value: unknown }) =>
+            !isModeChoice(selection.id) || sessionModeWithinCeiling(selection.value, ceiling);
           const optionSelections = (modelSelection.options ?? []).flatMap((selection) => {
             if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
             if (!withinCeiling(selection)) return [];
@@ -7361,6 +7366,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         yield* configureSession(started, input.modelSelection, input.runtimePolicy);
         yield* Ref.set(activeSelection, input.modelSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
+        yield* Ref.set(activeRuntimeMode, input.runtimePolicy.runtimeMode);
         const createdAt = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: input.providerSessionId,
@@ -7836,6 +7842,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(activeSessionSetup, null);
           yield* Ref.set(activeSelection, null);
           yield* Ref.set(activeInteractionMode, null);
+          yield* Ref.set(activeRuntimeMode, null);
           yield* Ref.set(snapshot, {
             order: [],
             messages: new Map(),
@@ -7873,13 +7880,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* configureSession(activated, turnInput.modelSelection, turnInput.runtimePolicy);
               yield* Ref.set(activeSelection, turnInput.modelSelection);
               yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+              yield* Ref.set(activeRuntimeMode, turnInput.runtimePolicy.runtimeMode);
             } else {
               const configuredSelection = yield* Ref.get(activeSelection);
               const configuredInteractionMode = yield* Ref.get(activeInteractionMode);
+              const configuredRuntimeMode = yield* Ref.get(activeRuntimeMode);
               if (
                 configuredSelection === null ||
                 !modelSelectionsEqual(configuredSelection, turnInput.modelSelection) ||
-                configuredInteractionMode !== turnInput.runtimePolicy.interactionMode
+                configuredInteractionMode !== turnInput.runtimePolicy.interactionMode ||
+                configuredRuntimeMode !== turnInput.runtimePolicy.runtimeMode
               ) {
                 const currentSessionSetup = yield* Ref.get(activeSessionSetup);
                 if (currentSessionSetup === null) {
@@ -7895,6 +7905,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 yield* Ref.set(activeSelection, turnInput.modelSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+                yield* Ref.set(activeRuntimeMode, turnInput.runtimePolicy.runtimeMode);
               }
             }
             yield* validateModelSelection(turnInput.modelSelection);
@@ -8314,6 +8325,115 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return yield* runtimeTransitionPermit.withPermit(startTurnUnlocked(turnInput));
         });
 
+        const selectValues = (
+          option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
+        ) =>
+          option.options.flatMap((entry) =>
+            "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+          );
+
+        // Plan mode keeps the agent's plan mode; the policy's mode and mode-like options are
+        // saved for configureSession to restore when the thread leaves plan mode.
+        const applyLiveRuntimePolicy = Effect.fnUntraced(function* (
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ) {
+          yield* awaitRuntimeTeardown();
+          const sessionId = yield* Ref.get(activeSessionId);
+          const interactionMode = yield* Ref.get(activeInteractionMode);
+          if (sessionId === null || interactionMode === null) return;
+          const configOptions = yield* runtime.getConfigOptions;
+          const planSensitive = (id: string) =>
+            configOptions.some(
+              (option) =>
+                option.id === id &&
+                (option.category === "mode" || option.category === "collaboration_mode"),
+            );
+          const policySelections = (flavor.sessionConfigForPolicy?.(policy) ?? []).filter(
+            (selection) => {
+              const option = configOptions.find((candidate) => candidate.id === selection.id);
+              return option?.type === "select" && selectValues(option).includes(selection.value);
+            },
+          );
+          // A native mode the user picked outranks the policy's, as in configureSession.
+          const picked = (yield* Ref.get(activeSelection))?.options?.find(
+            (selection) => selection.id === ACP_SESSION_MODE_OPTION_ID,
+          )?.value;
+          const pickedApplies =
+            typeof picked === "string" &&
+            sessionModeWithinCeiling(picked, policy.maxRuntimeMode) &&
+            (configOptions.some((option) => option.id === ACP_SESSION_MODE_OPTION_ID) ||
+              (yield* runtime.getModeState)?.availableModes.some((mode) => mode.id === picked) ===
+                true);
+          const policyMode = pickedApplies ? undefined : flavor.sessionModeForPolicy?.(policy);
+          const inPlan = interactionMode === "plan";
+          for (const selection of policySelections) {
+            if (inPlan && planSensitive(selection.id)) continue;
+            const option = configOptions.find((candidate) => candidate.id === selection.id);
+            if (option?.type === "select" && option.currentValue !== selection.value) {
+              yield* runtime.setConfigOption(selection.id, selection.value);
+            }
+          }
+          if (inPlan) {
+            const saved = nativeBuildConfigurationBySessionId.get(sessionId) ?? {
+              configOptions: [],
+            };
+            const savedSelections = policySelections.filter((selection) =>
+              planSensitive(selection.id),
+            );
+            nativeBuildConfigurationBySessionId.set(sessionId, {
+              ...saved,
+              ...(policyMode === undefined ? {} : { modeId: policyMode }),
+              configOptions: [
+                ...saved.configOptions.filter(
+                  (option) => !savedSelections.some((selection) => selection.id === option.id),
+                ),
+                ...savedSelections,
+              ],
+            });
+          } else if (policyMode !== undefined) {
+            yield* runtime.setMode(policyMode);
+          }
+          yield* Ref.set(activeRuntimeMode, policy.runtimeMode);
+        });
+
+        const updateRuntimePolicy = Effect.fn("AcpAdapterV2.updateRuntimePolicy")(
+          function* (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) {
+            // Approvals and client requests read the policy as they arrive, so they follow it
+            // before the agent confirms its own mode.
+            latestRuntimePolicy = policy;
+            const context = yield* Ref.get(activeTurn);
+            if (context !== null) context.input = { ...context.input, runtimePolicy: policy };
+            yield* runtimeTransitionPermit.withPermit(
+              applyLiveRuntimePolicy(policy).pipe(
+                Effect.timeoutOrElse({
+                  duration: LIVE_POLICY_BOUND,
+                  orElse: () =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver,
+                        detail: `The agent did not confirm the mode change within ${LIVE_POLICY_BOUND}`,
+                      }),
+                    ),
+                }),
+                // The next turn replaces the runtime so it starts in the requested mode.
+                Effect.tapError(() => Ref.set(runtimeRestartRequired, true)),
+              ),
+            );
+          },
+          (effect) =>
+            effect.pipe(
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterProtocolError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "The agent rejected the runtime mode change",
+                      cause,
+                    }),
+              ),
+            ),
+        );
+
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             yield* continuationPermit.withPermit(
@@ -8528,6 +8648,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* configureSession(activated, nextSelection, nextRuntimePolicy);
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
+                    yield* Ref.set(activeRuntimeMode, nextRuntimePolicy.runtimeMode);
                   }
                   const now = yield* DateTime.now;
                   return {
@@ -8553,6 +8674,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           ),
           startTurn,
+          updateRuntimePolicy,
           ...(flavor.supportsCompaction === true || flavor.compactSession !== undefined
             ? {
                 compactThread: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
@@ -9037,6 +9159,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* setActiveSessionSetup(activated);
                     yield* Ref.set(activeSelection, null);
                     yield* Ref.set(activeInteractionMode, null);
+                    yield* Ref.set(activeRuntimeMode, null);
                   }
                   const state = yield* Ref.get(snapshot);
                   const now = yield* DateTime.now;
@@ -9171,6 +9294,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* setActiveSessionSetup(forked);
                   yield* Ref.set(activeSelection, null);
                   yield* Ref.set(activeInteractionMode, null);
+                  yield* Ref.set(activeRuntimeMode, null);
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
                   const providerThread = makeProviderThread({

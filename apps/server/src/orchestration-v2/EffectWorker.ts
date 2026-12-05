@@ -138,6 +138,11 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "provider-session.runtime-mode.set":
+            return providerTurnStart.applyRuntimeMode({
+              threadId: effect.threadId,
+              providerSessionId: effect.request.providerSessionId,
+            });
           case "provider-turn.start":
             return providerTurnStart
               .start({ threadId: effect.threadId, runId: effect.request.runId, willRetry })
